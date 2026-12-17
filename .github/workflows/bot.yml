@@ -1,17 +1,21 @@
 
-name: Brawl Stars News Bot
+name: Brawl Stars Shorts Generator
 
 on:
   workflow_dispatch:
+
   schedule:
     - cron: "0 15 * * *"
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Repository indir
+      - name: Depoyu indir
         uses: actions/checkout@v4
 
       - name: Python kur
@@ -19,22 +23,23 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Sistem paketleri
+      - name: FFmpeg ve fontları kur
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
 
-      - name: Python paketleri
-        run: |
-          pip install -r requirements.txt
+      - name: Kütüphaneleri yükle
+        run: pip install -r requirements.txt
 
-      - name: Botu çalıştır
-        run: |
-          python main.py
-          python video.py
+      - name: Haberleri topla
+        run: python main.py
 
-      - name: Videoyu kaydet
+      - name: Shorts videolarını oluştur
+        run: python video.py
+
+      - name: Videoları kaydet
         uses: actions/upload-artifact@v4
         with:
           name: brawl-stars-shorts
           path: output/
+          if-no-files-found: warn
