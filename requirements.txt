@@ -3,3 +3,5 @@ feedparser
 Pillow
 edge-tts
 moviepy
+numpy
+spicy
