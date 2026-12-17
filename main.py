@@ -1,143 +1,132 @@
 
 import os
-import re
 import json
-import random
-import logging
+import hashlib
 import requests
 import feedparser
 from datetime import datetime, timezone
-from pathlib import Path
 
-# BRAWL STARS NEWS BOT
-# Kişisel YouTube Shorts içerik otomasyonu
+OUTPUT_DIR = "output"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-BASE_DIR = Path(__file__).parent
-OUTPUT_DIR = BASE_DIR / "output"
-OUTPUT_DIR.mkdir(exist_ok=True)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
-
-SOURCES = [
-    "https://supercell.com/en/news/",
+# Brawl Stars haber kaynakları
+FEEDS = [
+    "https://supercell.com/en/games/brawlstars/blog/feed/",
+    "https://www.youtube.com/feeds/videos.xml?channel_id=UCooVYzDxdwTtGYAkcPmOgOw",
+    "https://www.reddit.com/r/Brawlstars/new/.rss"
 ]
 
 HEADERS = {
-    "User-Agent": "BrawlStarsNewsBot/1.0"
+    "User-Agent": "BrawlStarsShortsBot/1.0"
 }
 
-def clean_text(text):
-    text = re.sub(r"<[^>]+>", " ", text or "")
-    return re.sub(r"\s+", " ", text).strip()
-
 def get_news():
-    """RSS kaynaklarından haberleri toplar."""
     news = []
 
-    # RSS kaynakları daha sonra doğrulanmış kaynaklarla genişletilecek.
-    rss_sources = [
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCooE9q3d9J7mYx7s7V4u4Jg"
-    ]
-
-    for source in rss_sources:
+    for url in FEEDS:
         try:
-            feed = feedparser.parse(source)
-            for entry in feed.entries[:10]:
-                title = clean_text(entry.get("title", ""))
-                summary = clean_text(entry.get("summary", ""))
+            response = requests.get(
+                url,
+                headers=HEADERS,
+                timeout=20
+            )
+            response.raise_for_status()
 
-                if title:
-                    news.append({
-                        "title": title,
-                        "summary": summary,
-                        "url": entry.get("link", ""),
-                        "published": entry.get("published", "")
-                    })
+            feed = feedparser.parse(response.content)
+
+            for entry in feed.entries[:8]:
+                title = entry.get("title", "").strip()
+                summary = entry.get("summary", "").strip()
+                link = entry.get("link", "")
+
+                if not title:
+                    continue
+
+                news.append({
+                    "title": title,
+                    "summary": summary[:1200],
+                    "link": link,
+                    "source": url
+                })
+
         except Exception as error:
-            logging.warning("Kaynak okunamadı: %s", error)
+            print(f"Kaynak okunamadı: {url}")
+            print(error)
 
-    return news
-
-def select_news(news):
-    """Başlığı olan haberleri seçer, tekrarları önler."""
-    seen = set()
-    selected = []
-
+    unique = {}
     for item in news:
-        key = item["title"].lower()
-        if key not in seen and len(item["title"]) > 8:
-            seen.add(key)
-            selected.append(item)
+        key = hashlib.md5(
+            item["title"].lower().encode("utf-8")
+        ).hexdigest()
+        unique[key] = item
 
-    return selected[:3]
+    return list(unique.values())
 
-def create_script(item):
-    """Haber için Türkçe Shorts senaryosu oluşturur."""
+
+def make_script(item):
     title = item["title"]
     summary = item["summary"]
+    link = item["link"]
 
-    intro = random.choice([
-        "Brawl Stars dünyasında yeni gelişmeler var!",
-        "Brawl Stars oyuncularının dikkatine!",
-        "Brawl Stars gündeminden önemli bir haberle karşınızdayız!"
-    ])
-
-    cta = random.choice([
-        "Brawl Stars haberlerini kaçırmamak için beğenmeyi ve abone olmayı unutma!",
-        "Bu tarz Brawl Stars içerikleri için videoyu beğen, kanala abone ol!",
-        "Güncel Brawl Stars haberleri için bizi takip etmeyi unutma!"
-    ])
-
-    script = f"""
-{intro}
-
-Bugünün önemli gelişmesi şu:
-{title}
-
-{summary}
-
-{cta}
-""".strip()
-
-    return script
-
-def save_content(item, script):
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-
-    data = {
+    return {
+        "title": title,
+        "source_link": link,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "title": item["title"],
-        "source_url": item["url"],
-        "script": script,
-        "status": "draft"
+        "scenes": [
+            {
+                "duration": 4,
+                "visual": "Brawl Stars evreninde hareketli, renkli bir arena. Kamera hızla sahneye yaklaşır.",
+                "narration": "Brawl Stars dünyasında yeni bir gelişme var!"
+            },
+            {
+                "duration": 5,
+                "visual": "Karakterler büyük bir haber ekranına bakıyor. Ekranda haber başlığı beliriyor.",
+                "narration": title
+            },
+            {
+                "duration": 6,
+                "visual": "Haberle ilgili çizgi film tarzında bir olay sahnesi. Karakterlerin tepkileri ve kamera hareketleri.",
+                "narration": summary[:350] if summary else "Bu gelişmenin ayrıntıları merak uyandırıyor."
+            },
+            {
+                "duration": 4,
+                "visual": "Brawl Stars temalı kapanış sahnesi. Karakterler kameraya dönüyor.",
+                "narration": "Böyle haberlerin devamı için videoyu beğenmeyi ve abone olmayı unutma!"
+            }
+        ]
     }
 
-    filename = OUTPUT_DIR / f"news_{timestamp}.json"
-
-    with open(filename, "w", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False, indent=2)
-
-    logging.info("Taslak kaydedildi: %s", filename)
 
 def main():
-    logging.info("Brawl Stars News Bot başlatıldı.")
+    print("Brawl Stars haberleri taranıyor...")
 
     news = get_news()
 
     if not news:
-        logging.warning("Yeni haber bulunamadı.")
+        print("Yeni haber bulunamadı.")
         return
 
-    selected = select_news(news)
+    scripts = []
 
-    for item in selected:
-        script = create_script(item)
-        save_content(item, script)
+    for item in news[:5]:
+        print("Haber:", item["title"])
+        scripts.append(make_script(item))
 
-    logging.info("İşlem tamamlandı. Bulunan haber: %s", len(selected))
+    output_file = os.path.join(
+        OUTPUT_DIR,
+        "scripts.json"
+    )
+
+    with open(output_file, "w", encoding="utf-8") as file:
+        json.dump(
+            scripts,
+            file,
+            ensure_ascii=False,
+            indent=2
+        )
+
+    print(f"{len(scripts)} senaryo hazırlandı.")
+
 
 if __name__ == "__main__":
     main()
