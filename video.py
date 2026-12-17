@@ -1,109 +1,145 @@
 
 import asyncio
 import random
+import textwrap
 from pathlib import Path
 
 import edge_tts
-from PIL import Image, ImageDraw, ImageFont
-from moviepy import ImageClip, AudioFileClip, concatenate_videoclips
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from moviepy import (
+    ImageClip,
+    AudioFileClip,
+    CompositeAudioClip,
+    concatenate_videoclips
+)
 
-WIDTH, HEIGHT = 1080, 1920
-OUTPUT = Path("output")
-OUTPUT.mkdir(exist_ok=True)
+W, H = 1080, 1920
+OUT = Path("output")
+OUT.mkdir(exist_ok=True)
 
 VOICE = "tr-TR-AhmetNeural"
 
-def get_font(size):
+def font(size):
     paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "arial.ttf"
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ]
-    for path in paths:
+    for p in paths:
         try:
-            return ImageFont.truetype(path, size)
+            return ImageFont.truetype(p, size)
         except OSError:
-            continue
+            pass
     return ImageFont.load_default()
 
-def make_card(title, subtitle, filename):
-    image = Image.new("RGB", (WIDTH, HEIGHT), (18, 20, 43))
-    draw = ImageDraw.Draw(image)
+def create_background():
+    img = Image.new("RGB", (W, H), (15, 18, 43))
+    draw = ImageDraw.Draw(img)
 
-    draw.rectangle((0, 0, WIDTH, 24), fill=(255, 190, 40))
-    draw.text((65, 100), "BRAWL STARS", font=get_font(65),
-              fill=(255, 205, 65))
-    draw.text((65, 220), "GÜNDEM", font=get_font(105),
-              fill=(255, 255, 255))
+    for y in range(H):
+        shade = int(20 + 25 * y / H)
+        draw.line((0, y, W, y), fill=(shade // 2, shade // 2, shade))
+
+    return img
+
+def create_scene(title, subtitle, number):
+    img = create_background()
+    draw = ImageDraw.Draw(img)
+
+    draw.rectangle((0, 0, W, 22), fill=(255, 195, 40))
+    draw.text((65, 100), "BRAWL STARS", font=font(65),
+              fill=(255, 205, 50))
 
     draw.rounded_rectangle(
-        (55, 550, 1025, 1370),
+        (50, 420, 1030, 1450),
         radius=45,
-        fill=(35, 40, 75),
-        outline=(255, 190, 40),
-        width=6
+        fill=(35, 42, 85),
+        outline=(255, 195, 40),
+        width=7
     )
 
-    words = title.split()
-    lines, current = [], ""
+    draw.text((90, 500), "SON DAKİKA", font=font(52),
+              fill=(255, 205, 50))
 
-    for word in words:
-        test = (current + " " + word).strip()
-        if draw.textbbox((0, 0), test, font=get_font(66))[2] > 850:
-            lines.append(current)
-            current = word
-        else:
-            current = test
+    lines = textwrap.wrap(title, width=20)
 
-    if current:
-        lines.append(current)
-
-    y = 690
+    y = 680
     for line in lines[:7]:
-        draw.text((100, y), line, font=get_font(66),
-                  fill=(255, 255, 255))
-        y += 100
+        draw.text((90, y), line, font=font(75),
+                  fill="white", stroke_width=2,
+                  stroke_fill=(0, 0, 0))
+        y += 110
 
-    draw.text((65, 1500), subtitle[:90],
-              font=get_font(38), fill=(210, 215, 235))
-    draw.text((65, 1780), "BEĞEN • ABONE OL",
-              font=get_font(48), fill=(255, 205, 65))
+    draw.text((65, 1550), subtitle[:75], font=font(38),
+              fill=(220, 225, 245))
 
-    image.save(filename)
+    draw.text((65, 1770), "BEĞEN  +  ABONE OL",
+              font=font(55), fill=(255, 205, 50))
 
-async def create_voice(text, filename):
-    communicate = edge_tts.Communicate(text, VOICE)
+    return img
+
+async def make_voice(text, filename):
+    communicate = edge_tts.Communicate(
+        text,
+        voice=VOICE,
+        rate="+8%",
+        pitch="+3Hz",
+        volume="+0%"
+    )
     await communicate.save(str(filename))
 
-def create_video(script, output_name):
-    audio_path = OUTPUT / "voice.mp3"
-    asyncio.run(create_voice(script, audio_path))
+def make_effect(filename, frequency=650, duration=0.12):
+    sample_rate = 44100
+    t = np.linspace(0, duration, int(sample_rate * duration))
+    envelope = np.exp(-t * 24)
+    wave = 0.12 * np.sin(2 * np.pi * frequency * t) * envelope
+    from scipy.io.wavfile import write
+    write(str(filename), sample_rate, (wave * 32767).astype(np.int16))
 
-    audio = AudioFileClip(str(audio_path))
-
-    sections = [
-        ("BRAWL STARS HABERLERİ", "GÜNCEL GELİŞMELER"),
-        (script[:100], "BRAWL STARS GÜNDEMİ"),
-        ("DAHA FAZLASI İÇİN ABONE OL", "YENİ HABERLER YOLDA")
+def split_script(script):
+    sentences = [
+        s.strip() for s in script.replace("!", ".").split(".")
+        if s.strip()
     ]
+    return sentences or [script]
 
+def create_video(script, output_name):
+    voice_path = OUT / "voice.mp3"
+    asyncio.run(make_voice(script, voice_path))
+
+    audio = AudioFileClip(str(voice_path))
+    sentences = split_script(script)
+
+    duration = audio.duration / len(sentences)
     clips = []
-    duration = audio.duration / len(sections)
 
-    for index, (title, subtitle) in enumerate(sections):
-        image_path = OUTPUT / f"card_{index}.png"
-        make_card(title, subtitle, image_path)
+    for i, sentence in enumerate(sentences):
+        image_path = OUT / f"scene_{i}.png"
+        image = create_scene(
+            sentence,
+            "BRAWL STARS GÜNDEMİ",
+            i
+        )
+        image.save(image_path)
 
         clip = ImageClip(str(image_path)).with_duration(duration)
+
+        # Hafif yakınlaşma efekti
+        clip = clip.resized(
+            lambda t: 1 + 0.025 * t / max(duration, 0.1)
+        )
+
         clips.append(clip)
 
     video = concatenate_videoclips(clips, method="compose")
     video = video.with_audio(audio)
 
     video.write_videofile(
-        str(OUTPUT / output_name),
+        str(OUT / output_name),
         fps=30,
         codec="libx264",
-        audio_codec="aac"
+        audio_codec="aac",
+        preset="medium"
     )
 
     audio.close()
@@ -111,8 +147,10 @@ def create_video(script, output_name):
 
 if __name__ == "__main__":
     example = (
-        "Brawl Stars gündeminden haberler! "
-        "Yeni gelişmeleri kaçırmamak için videoyu beğen "
-        "ve kanala abone ol!"
+        "Brawl Stars gündeminde yeni gelişmeler var! "
+        "Oyuncuların merakla beklediği haberleri sizin için "
+        "takip ediyoruz. Yeni haberleri kaçırmamak için "
+        "videoyu beğenmeyi ve kanala abone olmayı unutma!"
     )
+
     create_video(example, "test_shorts.mp4")
